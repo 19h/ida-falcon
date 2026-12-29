@@ -1,0 +1,2 @@
+Falcon IDA disposable database backing bytes. The smoke test populates test instructions in memory.
+This file contains no firmware and remains unchanged across integration runs.

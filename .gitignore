@@ -1,0 +1,9 @@
+/build*/
+/.cache/
+/compile_commands.json
+__pycache__/
+*.i64
+*.id[012]
+*.nam
+*.til
+*.log

@@ -1,0 +1,106 @@
+# Verification record
+
+## Build and host coverage
+
+| Configuration | Evidence |
+| --- | --- |
+| IDA SDK 9.3, Linux x86-64, Clang 23 | Release compile and link, exported LPH, execution in IDA 9.3 |
+| IDA SDK 9.4, Linux x86-64, GCC 15.3 | Release compile and link, exported LPH, standalone tests |
+| GCC 15.3, Linux x86-64 | AddressSanitizer and UndefinedBehaviorSanitizer on standalone and corpus tests |
+| Clang 21, Linux x86-64 | One million libFuzzer runs with both sanitizers, seed 20261229, maximum length 48 |
+| Windows x64, MSVC | CMake and installation paths implemented. Build and runtime unverified |
+
+An IDA 9.4 runtime was unavailable. The 9.3 test runs the real IDA text-mode
+executable, checks the kernel version, creates and reopens a database, and
+verifies the module identity. It checks all five profiles, formatted instructions,
+call and return classification, stack deltas, register accesses, switch metadata,
+and data and code cross-references across a rebase. It additionally loads the GT
+640 PMU and RTX 4090 app01 PMU images with v4 and v6 profiles respectively.
+The v6 choice exercises compatibility with the later encoding family. It is
+not a hardware revision identification.
+
+The installation test used a staged user directory containing spaces and
+verified that cleaning the build left the installed file intact.
+
+## ISA coverage
+
+The standalone test visits 65,536 two-byte prefixes with 32 tails on each
+of five revisions, for 10,485,760 trials. This exercises all 388 internal
+forms. The tests include known byte sequences and negative examples
+independent of the dispatch builder.
+
+| Profile | Expanded dispatch patterns | External synthetic comparisons |
+| --- | ---: | ---: |
+| v0 | 392 | 73,792 |
+| v3 | 431 | 73,792 |
+| v4 | 433 | 73,792 |
+| v5 | 532 | 73,792 |
+| v6 | 532 | 73,792 |
+
+The inventory includes 114 distinct mnemonics. Pattern totals include
+operand sizes and optional unit forms. The synthetic comparisons cover
+every first-two-byte combination with a seeded tail, a selector sweep,
+and direct and indirect optional-unit forms. This samples the longer
+instruction space rather than enumerating every possible 48-bit word.
+
+The reference is the supplied unmodified envytools checkout at `f102b823`
+with the Ghidra-Rare `slotdis` driver. The test compares validity, byte
+length, mnemonic, width, conditions, registers, memory expressions,
+immediate values, bit ranges and targets. Normalization removes assembly
+punctuation, register sigils, zero displacements, display-only branch tags
+and differences in the spelling of negated predicates and unnamed special
+registers. A 64-bit sign-extended PC is reduced to the Falcon 32-bit value.
+
+All 368,960 synthetic comparisons matched. The reference's `-U` mode allows
+unconsumed bits outside an encoding mask. Unknown instructions still fail.
+
+## Firmware accounting
+
+The external collection contains 1,628 index records. Counts here describe
+the supplied snapshot. The test validates SHA-256 and size for each extracted
+IMEM file before classifying it.
+
+| Category | Records |
+| --- | ---: |
+| Duplicate entries within a ROM | 508 |
+| RISC-V | 122 |
+| Unknown core | 30 |
+| Falcon with a nonzero encrypted fraction | 389 |
+| Repeated eligible image and mapping | 401 |
+| Entry outside the flat extracted range | 2 |
+| Distinct eligible images traversed | 176 |
+| **Total** | **1,628** |
+
+Two XUSB v2 records for Quadro RTX 4000 and RTX 2080 Super have entry 0xe000
+but an extracted range of 0 through 0xb3bf. The harness excludes these
+from direct traversal. It does not invent an overlay layout.
+
+The index labels 32 distinct images modern based on a `7e` call but their
+entry instructions use the legacy `f1 / 7` immediate move. The harness tests
+these as v4 candidates. Nine broad legacy images run with both v3 and v4.
+The remaining 135 run with v5 and v6. There is no positively identified v0
+image in the verified subset.
+
+The 320 image/profile runs yielded 1,316,660 reachable instruction visits,
+zero unknown instructions, zero overlapping bytes and zero out-of-range direct
+edges. The separate differential test compared one candidate profile per
+image against envydis at 659,608 instruction addresses with zero differences.
+The address list comes from the new decoder's traversal. This establishes
+agreement at visited addresses only. It cannot establish that all code was
+reached, that opaque bytes are code, or that a profile matches actual hardware.
+
+## Performance
+
+`make benchmark` compares a sequential scan of the expanded v5 encoding masks
+against the indexed decoder on 65,536 deterministic random slots. It checks
+that both select the same form before timing. The scan classifies forms
+only. The indexed decoder also extracts operands. The firmware measurement
+uses accepted slots from a linear pass over the supplied RTX 4090 app01 PMU
+image. This differs from the direct-flow coverage measurement above.
+
+A local Clang Release run gave median batch costs of 113.8 ns for linear
+classification, 21.5 ns for full random-slot decoding and 23.0 ns for
+firmware-slot decoding across nine batches. These measurements exclude IDA
+database operations, text formatting and file I/O. System load and toolchain
+choices affect the results. The benchmark is a comparison tool, with no
+machine-specific pass threshold.
