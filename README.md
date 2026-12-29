@@ -1,9 +1,10 @@
 <h1 align="center">NVIDIA Falcon for IDA Pro</h1>
 
 <p align="center">
-  Native processor module for Hex-Rays IDA Pro 9.3 and 9.4.
-  Disassemble Falcon firmware, follow control flow, and recover stack frames,
-  jump tables and references into separate data and I/O address spaces.
+  A native C++23 processor module for analyzing NVIDIA Falcon firmware in
+  Hex-Rays IDA Pro 9.3 and 9.4. It disassembles Falcon v0, v3, v4, v5 and v6
+  code, recovers stack frames and jump tables, and resolves references to
+  data memory and I/O registers.
 </p>
 
 ## Analyze an image
@@ -46,7 +47,12 @@ walks through profile selection, address translation and a first data reference.
   - [Data and stack](docs/specifications/falcon/memory.md) · [Control flow](docs/specifications/falcon/control-flow.md)
   - [Interrupts and traps](docs/specifications/falcon/exceptions.md) · [I/O, transfers and IMEM](docs/specifications/falcon/system.md)
   - [Optional command unit](docs/specifications/falcon/coprocessor.md) · [Sources and limitations](docs/specifications/falcon/sources.md)
-- [Verification record](docs/verification.md) · [Development guide](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Verification record](docs/verification.md) · [Development guide](CONTRIBUTING.md)
 
 The module analyzes mapped Falcon code. Container extraction, execution and
 decompilation are outside its scope.
+
+## License
+
+The processor module and documentation are licensed under the [MIT License](LICENSE).
+See [Third-party notices](THIRD_PARTY_NOTICES.md) for attribution and applicable terms.
