@@ -20,9 +20,11 @@ make install
 
 Restart IDA and open the extracted `imem.bin` as a **Binary file**. Select the
 processor below, use a 32-bit segment with loading paragraph zero, and set
-the loading offset to the image's logical `imem_base`. Analysis starts
-automatically. Keep the extraction's `info.json` beside `imem.bin` so IDA can
-[locate a nonzero entry](docs/getting-started/firmware.md#automatic-analysis).
+the loading offset to the image's logical `imem_base`. Keep `info.json` beside
+the image for nonzero entry points. IDA follows startup code and
+[discovers additional IMEM functions](docs/getting-started/firmware.md#automatic-analysis)
+automatically. In an existing database, select **Discover additional IMEM
+functions now** in the Falcon processor options.
 
 See [Installation](docs/getting-started/building.md) for Windows x64, custom
 user directories and side-by-side SDK builds. The [firmware guide](docs/getting-started/firmware.md)

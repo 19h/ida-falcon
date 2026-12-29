@@ -7,6 +7,11 @@ namespace falcon::ida {
 namespace {
 
 constexpr char options_node[] = "$ falcon.options";
+constexpr char options_form[] = "NVIDIA Falcon processor options\n"
+                                "\n"
+                                "<Recognize ~c~oprocessor instructions:C>\n"
+                                "<~D~iscover additional IMEM functions now:C>>\n";
+
 constexpr std::array profiles{Revision::v5, Revision::v0, Revision::v3, Revision::v4, Revision::v6};
 
 constexpr const char* short_names[] =
@@ -145,7 +150,18 @@ ssize_t Processor::configure(
     const void* value,
     const char** error,
     bool loaded) {
-    if (key == nullptr) {
+    const bool previous = profile_.coprocessor;
+    bool discover = false;
+
+    if (key == nullptr && loaded && inf_get_filetype() == f_BIN) {
+        ushort choices = profile_.coprocessor ? 1 : 0;
+        if (ask_form(options_form, &choices) != ASKBTN_YES) {
+            return 1;
+        }
+
+        profile_.coprocessor = (choices & 1) != 0;
+        discover = (choices & 2) != 0;
+    } else if (key == nullptr) {
         const int choice = ask_yn(
             profile_.coprocessor ? ASKBTN_YES : ASKBTN_NO,
             "Recognize Falcon coprocessor instructions?");
@@ -153,13 +169,25 @@ ssize_t Processor::configure(
             return 1;
         }
         profile_.coprocessor = choice == ASKBTN_YES;
+    } else if (loaded && std::strcmp(key, "FALCON_DISCOVER") == 0 && type == IDPOPT_BIT && value) {
+        discover = *static_cast<const int*>(value) != 0;
+        if (!discover) {
+            return 1;
+        }
     } else if (std::strcmp(key, "FALCON_COPROCESSOR") == 0 && type == IDPOPT_BIT && value) {
         profile_.coprocessor = *static_cast<const int*>(value) != 0;
     } else {
         if (error) {
-            *error = "Expected FALCON_COPROCESSOR with a boolean value";
+            *error = "Expected FALCON_COPROCESSOR or FALCON_DISCOVER with a boolean value";
         }
         return -1;
+    }
+
+    if (discover) {
+        discover_imem_functions(profile_);
+        if (profile_.coprocessor == previous) {
+            return 1;
+        }
     }
 
     configured_ = true;
@@ -184,7 +212,7 @@ ssize_t idaapi Processor::on_event(ssize_t event, va_list args) {
             netnode(options_node, 0, true).altset(0, profile_.coprocessor ? 2 : 1);
         }
 
-        schedule_initial_analysis();
+        schedule_initial_analysis(profile_);
         return 1;
 
     case P::ev_oldfile:

@@ -1,9 +1,12 @@
 #include "module.hpp"
 
+#include "falcon/discovery.hpp"
+
 #include <entry.hpp>
 #include <nalt.hpp>
 #include <parsejson.hpp>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <limits>
@@ -116,9 +119,32 @@ ea_t binary_entry() {
     return ea;
 }
 
+// Skip whole database items, including their tails. A constant table may
+// contain valid instruction streams and must not supply discovery evidence.
+std::vector<DataRange> defined_data(ea_t begin, ea_t end) {
+    std::vector<DataRange> ranges;
+    auto ea = is_data(get_flags(begin)) ? begin : next_that(begin, end, f_is_data);
+
+    while (ea != BADADDR) {
+        const auto limit = std::min(get_item_end(ea), end);
+        const auto first = static_cast<Address>(ea - begin);
+        const auto last = static_cast<Address>(limit - begin);
+
+        if (!ranges.empty() && ranges.back().end == first) {
+            ranges.back().end = last;
+        } else {
+            ranges.push_back({first, last});
+        }
+
+        ea = next_that(limit - 1, end, f_is_data);
+    }
+
+    return ranges;
+}
+
 } // namespace
 
-void schedule_initial_analysis() {
+void schedule_initial_analysis(Profile profile) {
     if (inf_get_filetype() != f_BIN || !inf_is_auto_enabled() || get_entry_qty() != 0) {
         return;
     }
@@ -141,6 +167,63 @@ void schedule_initial_analysis() {
     }
 
     auto_make_proc(ea);
+    discover_imem_functions(profile);
+}
+
+void discover_imem_functions(Profile profile) {
+    if (inf_get_filetype() != f_BIN || !inf_is_auto_enabled() || !inf_trace_flow() ||
+        !inf_create_func_from_call()) {
+        return;
+    }
+
+    const auto entry = inf_get_start_ea();
+    insn_t insn;
+    if (entry == BADADDR || decode_insn(&insn, entry) <= 0) {
+        return;
+    }
+
+#if IDA_SDK_VERSION >= 940
+    segment_info_t segment;
+    if (!get_segment_info(&segment, entry)) {
+        return;
+    }
+#else
+    const auto* source = getseg(entry);
+    if (!source) {
+        return;
+    }
+
+    const range_t segment = *source;
+#endif
+
+    // Restrict speculative discovery to one contiguous, directly addressable
+    // IMEM segment. Normal recursive analysis remains available for other maps.
+    constexpr size_t direct_address_space = 1u << 24;
+    if (segment.size() > direct_address_space) {
+        return;
+    }
+
+    const auto begin = segment.start_ea;
+    const auto origin = code_origin(insn);
+    const auto base = static_cast<Address>(begin - origin);
+    const auto pc = static_cast<Address>(entry - origin);
+    std::vector<Byte> bytes(segment.size());
+    const auto size = static_cast<ssize_t>(bytes.size());
+    if (get_bytes(bytes.data(), size, begin) != size) {
+        return;
+    }
+
+    const auto data = defined_data(begin, segment.end_ea);
+    const auto candidates = discover_functions(bytes, base, pc, profile, data);
+    for (const auto offset : candidates) {
+        const auto ea = begin + offset;
+        const auto flags = get_flags(ea);
+        if (is_data(flags) || is_tail(flags) || function_start(ea) != BADADDR) {
+            continue;
+        }
+
+        auto_make_proc(ea);
+    }
 }
 
 } // namespace falcon::ida

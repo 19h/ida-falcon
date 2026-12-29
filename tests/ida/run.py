@@ -30,8 +30,19 @@ def synthetic_images(work):
     truncated = work / "truncated.bin"
     truncated.write_bytes(bytes.fromhex("7e 00 01"))
 
+    disconnected = work / "disconnected.bin"
+    disconnected.write_bytes(bytes.fromhex(
+        "f8 02 "         # exit
+        "f4 0b 07 "      # bra e, 9
+        "3e 0c 00 00 "   # lbra 12
+        "f3 0e 00 "      # call 14
+        "f8 00 "         # ret
+        "f8 00"          # ret
+    ).ljust(0x40, b"\0"))
+
     images = {
         "create": ("falcon", fixture),
+        "disconnected": ("falcon", disconnected),
         "disabled": ("falcon", fixture),
         "v0": ("falcon0", legacy),
         "v3": ("falcon3", legacy),
@@ -79,13 +90,16 @@ def main(runtime, module, version, corpus):
         subprocess.run(install, check=True)
 
         samples = synthetic_images(work)
+        pmu = corpus / "NVIDIA.RTX4090.24576.220830/app01_pmu/imem.bin"
         samples.update(
             legacy=("falcon4", corpus / "NVIDIA.GT640.1024.120307/pmu/imem.bin"),
-            ada=("falcon6", corpus / "NVIDIA.RTX4090.24576.220830/app01_pmu/imem.bin"),
+            ada_v5=("falcon", pmu),
+            ada_v6=("falcon6", pmu),
             xusb=("falcon", corpus / "NVIDIA.QuadroRTX3000.6144.200331/xusb/imem.bin"),
         )
         phases = [phase for phase, (_, path) in samples.items() if path.is_file()]
-        phases.append("reopen")
+        reopen = {"reopen": "create", "rescan": "disconnected"}
+        phases.extend(reopen)
 
         for phase in phases:
             log = work / f"{phase}.log"
@@ -95,8 +109,8 @@ def main(runtime, module, version, corpus):
             elif phase == "offset":
                 args.append("-b80")
 
-            if phase == "reopen":
-                args.append(work / "create.i64")
+            if phase in reopen:
+                args.append(work / f"{reopen[phase]}.i64")
             else:
                 processor, path = samples[phase]
                 database = work / f"{phase}.i64"

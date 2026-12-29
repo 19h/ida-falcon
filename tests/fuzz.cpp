@@ -1,4 +1,5 @@
 #include "falcon/analysis.hpp"
+#include "falcon/discovery.hpp"
 #include "falcon/formatting.hpp"
 
 #include <algorithm>
@@ -15,6 +16,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     auto input = std::span(data, size).subspan(1);
     Address pc = 0xfffffffc;
     Constants constants;
+
+    const auto entry = pc + static_cast<Address>(data[0] % size);
+    const auto starts = discover_functions(input, pc, entry, profile);
+    if (!std::ranges::is_sorted(starts) || std::ranges::adjacent_find(starts) != starts.end()) {
+        std::abort();
+    }
+
+    for (const auto offset : starts) {
+        if (offset >= input.size() || pc + offset == entry ||
+            !decode(input.subspan(offset), pc + offset, profile)) {
+            std::abort();
+        }
+    }
 
     while (!input.empty()) {
         const auto result = decode(input, pc, profile);

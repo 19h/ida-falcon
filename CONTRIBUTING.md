@@ -64,13 +64,14 @@ cmake -S . -B build/fuzz -DFALCON_IDA=OFF \
     -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DFALCON_SANITIZE=ON -DFALCON_FUZZ=ON
 cmake --build build/fuzz --target falcon_fuzz --parallel
-build/fuzz/falcon_fuzz -runs=1000000 -max_len=48 -seed=20261229
+build/fuzz/falcon_fuzz -runs=1000000 -max_len=96 -seed=20261230
 ```
 
 Use a Clang installation with matching compiler-rt and libFuzzer libraries.
 The first input byte selects the revision and optional unit. The harness
 checks bounded reads, shortest successful decode, encoding preservation,
-rendering, abstract values and register effects.
+rendering, abstract values and register effects. It verifies that discovered
+function offsets are ordered, unique, decodable and exclude the supplied entry.
 
 ## Adding an instruction
 

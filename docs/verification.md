@@ -13,7 +13,7 @@ The firmware runs measure reachability under the selected profiles.
 | IDA SDK 9.3, Linux x86-64, Clang 23 | Release compile and link, exported LPH, execution in IDA 9.3 |
 | IDA SDK 9.4, Linux x86-64, GCC 15.3 | Release compile and link, exported LPH, standalone tests and an integration run in IDA 9.6 |
 | GCC 15.3, Linux x86-64 | AddressSanitizer and UndefinedBehaviorSanitizer on standalone and corpus tests |
-| Clang 21, Linux x86-64 | One million libFuzzer runs with both sanitizers, seed 20261229, maximum length 48 |
+| Clang 21, Linux x86-64 | One million libFuzzer runs with both sanitizers, seed 20261230, maximum length 96 |
 | Windows x64, MSVC | CMake and installation paths implemented. Build and runtime unverified |
 
 An IDA 9.4 runtime was unavailable. The separate 9.6 run exercised the
@@ -23,12 +23,25 @@ creates and reopens a database, checks all five profiles, and verifies
 formatted instructions, call and return classification, stack deltas,
 register accesses, switch metadata and cross-references across a rebase.
 
-The test waits for autoanalysis before inspecting the first function.
-It checks the initial call in the GT 640 PMU and RTX 4090 app01 PMU images
-and the branch at the Quadro RTX 3000 XUSB entry. These use v4, v6 and v5
-respectively to exercise the relevant encoding families. Synthetic inputs
-cover a nonzero load address, stale metadata, an out-of-range entry,
-a truncated first instruction and disabled autoanalysis.
+The [IDA assertions](../tests/ida/smoke.py) run after autoanalysis. They
+check the GT 640 PMU startup call on v4 and the Quadro RTX 3000 XUSB entry
+branch on v5. Synthetic inputs cover disconnected code, a branch across a
+jump, rescanning around defined data, nonzero load addresses, stale metadata,
+unmapped entries, truncated instructions and disabled autoanalysis.
+
+On `NVIDIA.RTX4090.24576.220830/app01_pmu/imem.bin` loaded at zero, both
+`falcon` and `falcon6` produced 299 functions in IDA 9.3 and 9.6. Walking
+the decoded layout independently of IDA's defined items identified 250
+distinct direct-call targets. Each had a function at the target and a
+reference from every observed call site. The test also checks the handlers
+at `0x18`, `0x9812` and `0x9905`, and verifies that the branch to `0xf27`
+stays inside the routine at `0xf0f`.
+
+In the v5 comparison on IDA 9.6, entry-only analysis found nine functions.
+Discovery classified 39,526 of 39,564 bytes as instructions. Converting
+the remaining unknown bytes to code yielded no additional functions.
+These counts describe one image. They do not establish ground truth for
+unreferenced routine boundaries.
 
 The installation test used a staged user directory containing spaces and
 verified that cleaning the build left the installed file intact.

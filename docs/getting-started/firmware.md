@@ -46,12 +46,33 @@ Otherwise it selects a starting address as follows.
 3. For other binaries or missing, malformed or mismatched metadata, try the
    first loaded address. A complete instruction must decode at that address.
 
-IDA queues code and a function at the selected address, then follows
-reachable control flow. This does not perform a linear sweep. Loading
-additional segments and reopening a database leave the original analysis
-decisions intact.
+IDA follows control flow from the selected entry. A second source of
+[function starts](../architecture.md#function-discovery) covers routines
+outside that path, including interrupt handlers and disconnected callers.
+Leave flow tracing and function creation at call targets enabled. Check
+the processor profile and load address if absolute calls miss their targets.
 
-In an existing database with no code, go to the known entry and press
+### Rescan an existing database
+
+Restart IDA after upgrading the module. Reopen the database, open the
+Falcon processor options, select **Discover additional IMEM functions now**
+and confirm. The checkbox applies once. Reopening the database alone leaves
+your analysis intact. The equivalent IDAPython command is
+
+```python
+import ida_auto
+import ida_idp
+
+ida_idp.process_config_directive("FALCON_DISCOVER = YES")
+ida_auto.auto_wait()
+```
+
+Discovery uses the segment containing IDA's recorded start address. It
+skips defined data and existing functions. If the database predates
+automatic entry selection and has no start address, reopen the raw image
+in a new database to run both passes.
+
+To analyze a single routine in place, go to its known entry and press
 `C`, then `P`. Alternatively, in IDAPython use the entry's **linear EA**.
 For the image loaded at `0x800` with entry `0x834`, run this before rebasing.
 
@@ -148,6 +169,7 @@ the listing. Inspect the reference before substituting a name.
 
 | Symptom | Check first |
 | --- | --- |
+| Only startup routines appear | Check the start EA, flow tracing and call analysis. [Rescan an older database](#rescan-an-existing-database) after upgrading. |
 | Relative branches look plausible, absolute targets miss by a constant | Check the image base, selector and logical IMEM origin. |
 | Decoding diverges after `d0` or `d1` | Compare a legacy I/O store with a five-byte compact move. |
 | Code stops at the last bytes of a segment | Check the instruction's [required length](../specifications/falcon/encoding.md) and whether all bytes are loaded in that segment. |

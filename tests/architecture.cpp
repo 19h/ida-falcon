@@ -1,4 +1,5 @@
 #include "falcon/analysis.hpp"
+#include "falcon/discovery.hpp"
 #include "falcon/formatting.hpp"
 
 #include <algorithm>
@@ -125,6 +126,77 @@ void flag_effects() {
     check(restore.registers[2].offset == 16 && restore.registers[2].access == Access::write);
 }
 
+void discovery() {
+    // The startup exit leaves a leaf, a caller and its callee unreachable.
+    // The final unreferenced sequence has no supporting routine after it.
+    constexpr Byte packed[]{
+        0xf8, 0x02,       // exit
+        0x01, 0x2a,       // mov r1, 0x2a
+        0xf8, 0x00,       // ret
+        0xf9, 0x12,       // mpush r1
+        0xf3, 0x0d, 0x08, // call 0x80d
+        0xfb, 0x11,       // mpopret r1
+        0x02, 0x10,       // mov r2, 0x10
+        0xf8, 0x00,       // ret
+        0x03, 0x10,       // mov r3, 0x10
+        0xf8, 0x00,       // ret
+    };
+
+    const auto starts = discover_functions(packed, 0x800, 0x800, {});
+    check(starts == std::vector<Address>{2, 6, 13});
+    check(discover_functions(packed, 0, 0, {}).empty());
+    check(discover_functions(packed, 0x800, 0x900, {}).empty());
+
+    constexpr DataRange caller[]{{6, 13}};
+    constexpr DataRange operand[]{{9, 11}};
+    constexpr DataRange callee[]{{13, 17}};
+    check(discover_functions(packed, 0x800, 0x800, {}, caller).empty());
+    check(discover_functions(packed, 0x800, 0x800, {}, operand).empty());
+    check(discover_functions(packed, 0x800, 0x800, {}, callee).empty());
+
+    // A branch target after a jump still belongs to the enclosing caller.
+    // clang-format off
+    constexpr Byte branch[]{
+        0xf8, 0x02,             // exit
+        0xf4, 0x0b, 0x07,       // bra e, 9
+        0x3e, 0x0c, 0x00, 0x00, // lbra 12
+        0xf3, 0x0e, 0x00,       // call 14
+        0xf8, 0x00,             // ret
+        0xf8, 0x00,             // ret
+    };
+    // clang-format on
+
+    check(discover_functions(branch, 0, 0, {}) == std::vector<Address>{2, 14});
+
+    constexpr Byte vector[]{0x01, 7, 0xfe, 0x10, 0, 0xf8, 2, 0xf8, 1};
+    check(discover_functions(vector, 0, 0, {}) == std::vector<Address>{7});
+
+    constexpr Byte legacy[]{0xf8, 2, 0xf5, 0x21, 8, 0, 0xf8, 0, 0xf8, 0};
+    const auto v4 = discover_functions(legacy, 0, 0, {Revision::v4});
+    check(v4 == std::vector<Address>{2, 8});
+
+    // An apparent call in an immediate, a target inside another instruction,
+    // or a caller ending in a truncated instruction must not seed a function.
+    constexpr Byte immediate[]{0xd1, 0xf3, 7, 0, 0, 0xf8, 2, 0xf8, 0};
+    constexpr Byte interior[]{0xf8, 2, 0xf3, 8, 0, 0xf8, 0, 0x01, 0x10, 0xf8, 0};
+    constexpr Byte truncated[]{0xf8, 2, 0xf8, 0, 0xf3, 2, 0, 0x7e};
+    check(discover_functions(immediate, 0, 0, {}).empty());
+    check(discover_functions(interior, 0, 0, {}).empty());
+    check(discover_functions(truncated, 0, 0, {}).empty());
+
+    // clang-format off
+    constexpr Byte separated[]{
+        0xf8, 2,                // exit
+        0x01, 1, 0xf8, 0,       // unreferenced routine before padding
+        0, 0, 0, 0, 0, 0, 0, 0, // padding
+        0xf3, 19, 0, 0xf8, 0,   // caller after padding
+        0xf8, 0,                // ret
+    };
+    // clang-format on
+
+    check(discover_functions(separated, 0, 0, {}) == std::vector<Address>{14, 19});
+}
+
 void sweep() {
     std::vector<bool> seen(descriptions().size());
     seen[0] = true;
@@ -170,5 +242,6 @@ int main() {
     golden();
     analysis();
     flag_effects();
+    discovery();
     sweep();
 }

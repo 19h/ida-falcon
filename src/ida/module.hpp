@@ -44,7 +44,8 @@ private:
 };
 
 Instruction unpack(const insn_t& insn);
-void schedule_initial_analysis();
+void schedule_initial_analysis(Profile profile);
+void discover_imem_functions(Profile profile);
 ea_t data_address(Space space, Address logical, unsigned width);
 void segment_header(outctx_t& ctx, ea_t start);
 

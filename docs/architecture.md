@@ -40,6 +40,41 @@ it records the linear EA and instruction pointer, then calls
 `auto_make_proc` to queue code and function creation. The normal IDA
 analysis queues handle subsequent instructions and calls.
 
+## Function discovery
+
+Startup code often installs a handler or dispatches through a register.
+A walk from the reset PC then misses entire call trees. For raw images,
+the [discovery pass](../src/analysis/discovery.cpp) proposes additional
+starts to `auto_make_proc`. IDA retains responsibility for instruction
+creation, cross-references, function bounds and stack analysis.
+
+The pass requires flow tracing and function creation at calls. It reads
+only the fully initialized segment containing the start EA, up to 16 MiB
+per image. It uses the active ISA profile and the same logical origin as
+the [reference calculation](#code-references).
+
+1. Index instructions at their decoded lengths. Restart at the known
+   entry so a misaligned prefix cannot consume it. Defined data, rejected
+   encodings and runs of at least eight `00` or `ff` bytes break the layout.
+2. Consider the first instruction of a region and instructions following
+   a transfer without fallthrough. Exclude direct branch destinations so
+   an early return or unconditional jump does not split a routine at a
+   local label. A candidate must end without fallthrough, and each direct
+   transfer must land on an indexed instruction in the segment.
+3. Use a direct call between distinct candidates as evidence for both
+   starts. A constant written to `iv0`, `iv1` or `tv` can identify a
+   handler. Constant tracking stops at transfers and branch targets.
+4. Between supported starts in an uninterrupted run, include multi-instruction
+   sequences ending in a return. The image entry can serve as one of those
+   starts. An isolated unreferenced return supplies insufficient evidence.
+
+These are heuristics for packed IMEM. Check inferred boundaries near inline
+tables, shared epilogues and overlay calls. A transfer outside the segment
+can suppress a candidate. Normal flow analysis from known entries remains
+available. [Manual discovery](getting-started/firmware.md#rescan-an-existing-database)
+uses the same rules and skips addresses already owned by a function. It
+does not undefine items or persist an option to rescan on open.
+
 ## Code references
 
 The adapter reads at most six bytes without crossing the current segment.

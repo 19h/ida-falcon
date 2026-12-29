@@ -44,6 +44,50 @@ def check_entry(entry):
     require(function_start(entry) == entry, ("entry", line(entry)))
 
 
+def check_pmu():
+    # Decode independently of IDA's item map. A walk of defined heads alone
+    # would silently miss calls in the very routines being tested.
+    insn = ida_ua.insn_t()
+    targets = set()
+    covered = 0
+    ea = 0
+    while ea < ida_ida.inf_get_max_ea():
+        length = ida_ua.decode_insn(insn, ea)
+        require(length > 0, ("PMU layout", hex(ea)))
+        if ida_bytes.is_code(ida_bytes.get_flags(ea)):
+            covered += length
+
+        if ida_idp.is_call_insn(insn) and insn.Op1.type == ida_ua.o_near:
+            target = insn.Op1.addr
+            require(target in idautils.CodeRefsFrom(ea, False), ("missing call", hex(ea)))
+            require(function_start(target) == target, ("missing callee", hex(target)))
+            targets.add(target)
+        ea += length
+
+    require(len(targets) == 250, ("PMU targets", len(targets)))
+    require(covered >= 0.99 * ea, ("PMU coverage", covered, ea))
+    for start in (0x18, 0x9812, 0x9905, 0xf0f):
+        require(function_start(start) == start, ("PMU routine", hex(start)))
+    require(function_start(0xf27) == 0xf0f, "split PMU branch target")
+    require(ida_bytes.is_unknown(ida_bytes.get_flags(0x9a8a)), "PMU end padding")
+
+
+def check_rescan():
+    # Two disconnected calls, of which one is inside an explicit data item.
+    ida_bytes.patch_bytes(0x20, bytes.fromhex("f3 25 00 f8 00 f8 00"))
+    ida_bytes.patch_bytes(0x30, bytes.fromhex("f3 35 00 f8 00 f8 00"))
+    require(ida_bytes.create_byte(0x30, 5), "define embedded data")
+    ida_auto.auto_wait()
+    require(function_start(0x20) == ida_idaapi.BADADDR, "unexpected rescan on reopen")
+
+    ida_idp.process_config_directive("FALCON_DISCOVER = YES")
+    ida_auto.auto_wait()
+    require(function_start(0x20) == 0x20, "rescan caller")
+    require(function_start(0x25) == 0x25, "rescan callee")
+    require(ida_bytes.is_data(ida_bytes.get_flags(0x30)), "lost data")
+    require(ida_bytes.is_unknown(ida_bytes.get_flags(0x35)), "call from defined data")
+
+
 def test():
     phase = os.environ["FALCON_PHASE"]
     version = ida_kernwin.get_kernel_version()
@@ -80,11 +124,22 @@ def test():
         print("FALCON_OK", phase, line(entry))
         return
 
-    if phase in ("legacy", "ada"):
+    if phase in ("disconnected", "rescan"):
+        require(set(idautils.Functions()) == {0, 2, 14}, "disconnected functions")
+        require(function_start(9) == 2, "internal branch target")
+        require(14 in idautils.CodeRefsFrom(9, False), "disconnected call")
+        if phase == "rescan":
+            check_rescan()
+        print("FALCON_OK", phase)
+        return
+
+    if phase in ("legacy", "ada_v5", "ada_v6"):
         call, destination = (10, 0x9e) if phase == "legacy" else (8, 0x9652)
         require("mov" in line(0) and "lcall" in line(call), (line(0), line(call)))
         require(destination in idautils.CodeRefsFrom(call, False), "firmware call")
         count = len(list(idautils.Functions()))
+        if phase != "legacy":
+            check_pmu()
         require(count >= 2, count)
         print("FALCON_OK", phase, count, "functions")
         return

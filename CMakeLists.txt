@@ -15,6 +15,7 @@ add_library(falcon_core STATIC
     src/decoder/decoder.cpp
     src/analysis/effects.cpp
     src/analysis/constants.cpp
+    src/analysis/discovery.cpp
     src/formatting/assembly.cpp
 )
 target_include_directories(falcon_core PUBLIC include)
