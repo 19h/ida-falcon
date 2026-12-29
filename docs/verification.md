@@ -11,19 +11,24 @@ The firmware runs measure reachability under the selected profiles.
 | Configuration | Evidence |
 | --- | --- |
 | IDA SDK 9.3, Linux x86-64, Clang 23 | Release compile and link, exported LPH, execution in IDA 9.3 |
-| IDA SDK 9.4, Linux x86-64, GCC 15.3 | Release compile and link, exported LPH, standalone tests |
+| IDA SDK 9.4, Linux x86-64, GCC 15.3 | Release compile and link, exported LPH, standalone tests and an integration run in IDA 9.6 |
 | GCC 15.3, Linux x86-64 | AddressSanitizer and UndefinedBehaviorSanitizer on standalone and corpus tests |
 | Clang 21, Linux x86-64 | One million libFuzzer runs with both sanitizers, seed 20261229, maximum length 48 |
 | Windows x64, MSVC | CMake and installation paths implemented. Build and runtime unverified |
 
-An IDA 9.4 runtime was unavailable. The 9.3 test runs the real IDA text-mode
-executable, checks the kernel version, creates and reopens a database, and
-verifies the module identity. It checks all five profiles, formatted instructions,
-call and return classification, stack deltas, register accesses, switch metadata,
-and data and code cross-references across a rebase. It additionally loads the GT
-640 PMU and RTX 4090 app01 PMU images with v4 and v6 profiles respectively.
-The v6 choice exercises compatibility with the later encoding family.
-The hardware revision remains unidentified by this test.
+An IDA 9.4 runtime was unavailable. The separate 9.6 run exercised the
+9.4 SDK build on that host. The [integration test](../tests/ida/run.py)
+checks the kernel version and processor identity in text-mode IDA. It
+creates and reopens a database, checks all five profiles, and verifies
+formatted instructions, call and return classification, stack deltas,
+register accesses, switch metadata and cross-references across a rebase.
+
+The test waits for autoanalysis before inspecting the first function.
+It checks the initial call in the GT 640 PMU and RTX 4090 app01 PMU images
+and the branch at the Quadro RTX 3000 XUSB entry. These use v4, v6 and v5
+respectively to exercise the relevant encoding families. Synthetic inputs
+cover a nonzero load address, stale metadata, an out-of-range entry,
+a truncated first instruction and disabled autoanalysis.
 
 The installation test used a staged user directory containing spaces and
 verified that cleaning the build left the installed file intact.

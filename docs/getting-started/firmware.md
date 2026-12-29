@@ -19,15 +19,48 @@ in the final database.
 3. In IDA, open `imem.bin` as a **Binary file**. Choose the [processor](#choose-a-profile),
    set a 32-bit segment, loading paragraph `0` and loading offset `imem_base`.
    For an already extracted image, start at file offset zero.
-4. Go to the mapped entry, create code (`C`) and create a function (`P`) if
-   needed. Follow the first direct transfer. Confirm its target lands at an
-   instruction boundary in the expected stage before expanding the analysis.
+4. IDA starts analysis at the [selected entry](#automatic-analysis). Follow
+   the first direct transfer and confirm its target lands at an instruction
+   boundary in the expected stage.
 
 For example, with `imem_base = 0x800` and `entry = 0x834`, the first executed
 byte is file offset `0x34`. In a flat database with image base zero, it is
 at EA `0x834`. After rebasing the image to `0x400000` it is at EA `0x400834`.
 The code origin is still distinct from the first loaded offset. A long call
 to `0x900` now resolves to EA `0x400900`.
+
+## Automatic analysis
+
+When opening a **new binary database** with autoanalysis enabled, the
+[processor module](../../src/ida/entry.cpp) keeps loader-supplied entry points.
+Otherwise it selects a starting address as follows.
+
+1. For `imem.bin`, look for `info.json` in the same directory. The fields
+   `imem_base` and `entry` accept unsigned 32-bit integers or decimal or
+   `0x`-prefixed strings. If present, `imem_sha256` must match IDA's input
+   file hash.
+2. With matching metadata, translate file offset `entry - imem_base` through
+   IDA's file mapping. For example, the Quadro RTX 3000 XUSB image begins at
+   zero and enters at `0xe000`. If the recorded entry lies outside the
+   mapped bytes, IDA reports the missing entry and skips function creation.
+3. For other binaries or missing, malformed or mismatched metadata, try the
+   first loaded address. A complete instruction must decode at that address.
+
+IDA queues code and a function at the selected address, then follows
+reachable control flow. This does not perform a linear sweep. Loading
+additional segments and reopening a database leave the original analysis
+decisions intact.
+
+In an existing database with no code, go to the known entry and press
+`C`, then `P`. Alternatively, in IDAPython use the entry's **linear EA**.
+For the image loaded at `0x800` with entry `0x834`, run this before rebasing.
+
+```python
+import ida_auto
+
+ida_auto.auto_make_proc(0x834)
+ida_auto.auto_wait()
+```
 
 ## Choose a profile
 

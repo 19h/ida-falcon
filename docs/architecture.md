@@ -30,6 +30,16 @@ mpopret     r3
   decimal, inclusive endpoints. The examples in the ISA reference use the
   standalone formatter's hexadecimal spelling.
 
+## Initial analysis
+
+On `ev_newfile`, the [entry selection logic](../src/ida/entry.cpp) runs only
+for raw binary inputs with automatic analysis enabled. It checks the
+[mapped entry](getting-started/firmware.md#automatic-analysis) for loaded,
+decodable bytes outside defined data and item tails. For an inferred start
+it records the linear EA and instruction pointer, then calls
+`auto_make_proc` to queue code and function creation. The normal IDA
+analysis queues handle subsequent instructions and calls.
+
 ## Code references
 
 The adapter reads at most six bytes without crossing the current segment.

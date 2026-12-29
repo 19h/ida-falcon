@@ -1,5 +1,7 @@
 """Test a staged processor module in disposable IDA databases."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -7,17 +9,62 @@ import sys
 import tempfile
 
 
+def synthetic_images(work):
+    # Present real instructions to the binary loader before ev_newfile fires.
+    code = bytes.fromhex(
+        "f9 32 "        # mpush r3
+        "01 10 "        # mov r1, 0x10
+        "98 12 01 "     # ld.b32 r2, D[r1+4]
+        "f4 1b 06 "     # bra ne, 13
+        "f3 10 00 "     # call 16
+        "fb 31 "        # mpopret r3
+        "00 "
+        "f8 00"         # ret
+    )
+    fixture = work / "fixture.bin"
+    fixture.write_bytes(code.ljust(0x60, b"\0"))
+
+    legacy = work / "legacy.bin"
+    legacy.write_bytes(bytes.fromhex("b9 12 02 f8 00"))
+
+    truncated = work / "truncated.bin"
+    truncated.write_bytes(bytes.fromhex("7e 00 01"))
+
+    images = {
+        "create": ("falcon", fixture),
+        "disabled": ("falcon", fixture),
+        "v0": ("falcon0", legacy),
+        "v3": ("falcon3", legacy),
+        "truncated": ("falcon", truncated),
+    }
+
+    # Both offsets decode. Only the matching metadata should select offset four.
+    image = bytes.fromhex("f8 02 f8 02 01 10 f8 00")
+    digest = hashlib.sha256(image).hexdigest()
+    for phase, entry, checksum in (
+        ("offset", 0x804, digest),
+        ("stale", "0x804", "0" * 64),
+        ("overlay", "0x808", digest),
+    ):
+        folder = work / phase
+        folder.mkdir()
+        binary = folder / "imem.bin"
+        binary.write_bytes(image)
+        metadata = {"imem_base": "0x800", "entry": entry, "imem_sha256": checksum}
+        (folder / "info.json").write_text(json.dumps(metadata), encoding="utf-8")
+        images[phase] = ("falcon", binary)
+
+    return images
+
+
 def main(runtime, module, version, corpus):
     script = Path(__file__).with_name("smoke.py").resolve()
-    fixture = script.with_name("fixture.txt")
     idat = runtime / ("idat.exe" if os.name == "nt" else "idat")
     major = version[0] + "." + version[1]
 
     with tempfile.TemporaryDirectory(prefix="falcon-ida-") as directory:
         work = Path(directory)
         user = work / "user"
-        database = work / "test.i64"
-        log = work / "test.log"
         defaults = (Path(os.environ["APPDATA"]) / "Hex-Rays/IDA Pro"
                     if os.name == "nt" else Path.home() / ".idapro")
         search = os.pathsep.join([str(user), os.getenv("IDAUSR", str(defaults))])
@@ -31,25 +78,29 @@ def main(runtime, module, version, corpus):
                        "--prefix", user]
         subprocess.run(install, check=True)
 
-        samples = {
-            "v0": ("falcon0", fixture),
-            "v3": ("falcon3", fixture),
-            "legacy": ("falcon4", corpus / "NVIDIA.GT640.1024.120307/pmu/imem.bin"),
-            "ada": ("falcon6", corpus / "NVIDIA.RTX4090.24576.220830/app01_pmu/imem.bin"),
-        }
-        phases = ["create", "reopen"]
-        phases.extend(phase for phase, (_, path) in samples.items() if path.is_file())
+        samples = synthetic_images(work)
+        samples.update(
+            legacy=("falcon4", corpus / "NVIDIA.GT640.1024.120307/pmu/imem.bin"),
+            ada=("falcon6", corpus / "NVIDIA.RTX4090.24576.220830/app01_pmu/imem.bin"),
+            xusb=("falcon", corpus / "NVIDIA.QuadroRTX3000.6144.200331/xusb/imem.bin"),
+        )
+        phases = [phase for phase, (_, path) in samples.items() if path.is_file()]
+        phases.append("reopen")
 
         for phase in phases:
+            log = work / f"{phase}.log"
             args = [idat, "-A", f"-L{log}", f'-S"{script}"']
-            if phase == "create":
-                args.extend(["-c", "-pfalcon", "-TBinary file", f"-o{database}", fixture])
-            elif phase in samples:
-                processor, path = samples[phase]
-                args.extend(["-c", f"-p{processor}", "-TBinary file",
-                             f"-o{work / (phase + '.i64')}", path])
+            if phase == "disabled":
+                args.append("-a")
+            elif phase == "offset":
+                args.append("-b80")
+
+            if phase == "reopen":
+                args.append(work / "create.i64")
             else:
-                args.append(database)
+                processor, path = samples[phase]
+                database = work / f"{phase}.i64"
+                args.extend(["-c", f"-p{processor}", "-TBinary file", f"-o{database}", path])
 
             env["FALCON_PHASE"] = phase
             try:

@@ -7,6 +7,7 @@ import ida_auto
 import ida_bytes
 import ida_funcs
 import ida_ida
+import ida_idaapi
 import ida_idp
 import ida_kernwin
 import ida_lines
@@ -27,28 +28,59 @@ def line(ea):
     return ida_lines.tag_remove(ida_lines.generate_disasm_line(ea, 0) or "")
 
 
+def function_start(ea):
+    if hasattr(ida_funcs, "get_func_start"):
+        return ida_funcs.get_func_start(ea)
+
+    function = ida_funcs.get_func(ea)
+    return function.start_ea if function is not None else ida_idaapi.BADADDR
+
+
+def check_entry(entry):
+    start = ida_ida.inf_get_start_ea()
+    require(start == entry, ("start", hex(start), hex(entry)))
+    require(ida_bytes.is_code(ida_bytes.get_flags(entry)), ("code", line(entry)))
+
+    require(function_start(entry) == entry, ("entry", line(entry)))
+
+
 def test():
     phase = os.environ["FALCON_PHASE"]
     version = ida_kernwin.get_kernel_version()
     require(version.startswith(os.environ["FALCON_VERSION"]), version)
     require(ida_idp.ph_get_id() == 0xfa1c, ida_idp.ph_get_id())
-    ida_auto.auto_wait()
+    if phase == "disabled":
+        require(not ida_ida.inf_is_auto_enabled(), "analysis unexpectedly enabled")
+    else:
+        ida_auto.auto_wait()
+
+    if phase in ("truncated", "overlay", "disabled"):
+        require(ida_ida.inf_get_start_ea() == ida_idaapi.BADADDR, "unexpected entry")
+        require(ida_funcs.get_func_qty() == 0, "unexpected function")
+        print("FALCON_OK", phase)
+        return
+
+    entry = {"offset": 0x804, "xusb": 0xe000}.get(phase, 0)
+    check_entry(entry)
+
+    if phase in ("offset", "stale"):
+        other = 0x800 if phase == "offset" else 4
+        require(function_start(other) == ida_idaapi.BADADDR, ("unexpected function", other))
+        print("FALCON_OK", phase, line(entry))
+        return
 
     if phase in ("v0", "v3"):
-        ida_bytes.del_items(0, ida_bytes.DELIT_SIMPLE, ida_ida.inf_get_max_ea())
-        ida_bytes.patch_bytes(0, bytes.fromhex("b9 12 02 f8 00"))
-        ida_ua.create_insn(0)
-        ida_auto.auto_wait()
         expected = "movf.b32" if phase == "v0" else "mov.b32"
         require(expected in line(0), (phase, expected, line(0)))
         print("FALCON_OK", phase)
         return
 
-    if phase in ("legacy", "ada"):
-        ida_ua.create_insn(0)
-        ida_funcs.add_func(0)
-        ida_auto.auto_wait()
+    if phase == "xusb":
+        require(0xe01c in idautils.CodeRefsFrom(0xe015, False), "XUSB branch")
+        print("FALCON_OK", phase, line(entry))
+        return
 
+    if phase in ("legacy", "ada"):
         call, destination = (10, 0x9e) if phase == "legacy" else (8, 0x9652)
         require("mov" in line(0) and "lcall" in line(call), (line(0), line(call)))
         require(destination in idautils.CodeRefsFrom(call, False), "firmware call")
@@ -58,30 +90,18 @@ def test():
         return
 
     if phase == "create":
-        code = bytes.fromhex(
-            "f9 32 "        # mpush r3
-            "01 10 "        # mov r1, 0x10
-            "98 12 01 "     # ld.b32 r2, D[r1+4]
-            "f4 1b 06 "     # bra ne, 13
-            "f3 10 00 "     # call 16
-            "fb 31 "        # mpopret r3
-            "00 "
-            "f8 00"         # ret
-        )
-        ida_bytes.del_items(0, ida_bytes.DELIT_SIMPLE, ida_ida.inf_get_max_ea())
-        ida_bytes.patch_bytes(0, code)
+        require(16 in idautils.CodeRefsFrom(10, False), "initial call reference")
+        require(function_start(16) == 16, "initial callee")
         require(ida_segment.add_segm(0, 0x10000, 0x10100, "DMEM", "DATA"), "DMEM")
         ida_bytes.patch_bytes(0x20, bytes.fromhex("01 20 b0 24 01 f4 0c 0b bc 12 38 f9 34"))
         ida_bytes.patch_bytes(0x30, bytes.fromhex("f8 00 f8 00 f8 00"))
         ida_bytes.patch_bytes(0x10020, bytes.fromhex("32 00 00 00 34 00 00 00"))
         ida_bytes.patch_bytes(0x40, bytes.fromhex("01 50 f9 15 f8 00"))
         ida_bytes.patch_bytes(0x50, bytes.fromhex("f8 00"))
-        ida_ua.create_insn(0x40)
-        ida_funcs.add_func(0x40)
-        ida_ua.create_insn(0x20)
-        ida_funcs.add_func(0x20)
-        ida_ua.create_insn(0)
-        ida_funcs.add_func(0)
+        # The switch and indirect call are independent of the file entry.
+        ida_auto.auto_make_proc(0x40)
+        ida_auto.auto_make_proc(0x20)
+        ida_auto.plan_and_wait(0, 0x12)
         ida_auto.auto_wait()
 
     for ea, name, size in [(0, "mpush", 2), (2, "mov", 2), (4, "ld.b32", 3),
@@ -99,7 +119,7 @@ def test():
     require(0x50 in idautils.CodeRefsFrom(0x42, False), "constant register call")
     require(not list(idautils.CodeRefsFrom(13, True)), "return fallthrough")
     require(0x10014 in idautils.DataRefsFrom(4), "data reference")
-    require(ida_funcs.get_func(16) is not None, "callee")
+    require(function_start(16) == 16, "callee")
     require(idc.get_spd(2) == -16, ("SP", idc.get_spd(2)))
     switch = ida_nalt.get_switch_info(0x2b)
     require(switch and switch.ncases == 2, ("switch", switch, line(0x2b)))

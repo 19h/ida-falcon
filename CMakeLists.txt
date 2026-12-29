@@ -36,6 +36,7 @@ if(FALCON_IDA)
     include(cmake/IdaSdk.cmake)
     add_library(falcon MODULE
         src/ida/processor.cpp
+        src/ida/entry.cpp
         src/ida/analysis.cpp
         src/ida/emulation.cpp
         src/ida/switch.cpp

@@ -183,6 +183,8 @@ ssize_t idaapi Processor::on_event(ssize_t event, va_list args) {
         if (configured_) {
             netnode(options_node, 0, true).altset(0, profile_.coprocessor ? 2 : 1);
         }
+
+        schedule_initial_analysis();
         return 1;
 
     case P::ev_oldfile:
