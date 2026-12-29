@@ -1,3 +1,5 @@
+[← Documentation home](README.md) · [ISA specification](docs/specifications/falcon/README.md) · [Verification record](docs/verification.md)
+
 # Development guide
 
 ## Build boundaries
@@ -85,7 +87,10 @@ rendering, abstract values and register effects.
 5. Add manually derived positive and negative examples. Test at least one
    incompatible revision and every truncated prefix. Check disassembly and
    IDA references for new control-flow or memory forms.
-6. Review the expanded inventory and differential failures before changing
+6. Update the [instruction index](docs/specifications/falcon/README.md#instruction-index),
+   opcode map and family entry. Include a byte example at a logical PC and
+   identify any limits on the proposed semantics.
+7. Review the expanded inventory and differential failures before changing
    the corpus baseline. Every baseline row records an IMEM hash, revision,
    IMEM base, entry, instruction count and a SHA-256 fingerprint of the full
    traversal summary. An intentional change requires a documented reason.

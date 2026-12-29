@@ -1,4 +1,10 @@
+[← Documentation home](../README.md) · [ISA evidence](specifications/falcon/sources.md) · [Run the tests](../CONTRIBUTING.md#verification-targets)
+
 # Verification record
+
+Use the host table to check which combinations were exercised. The decoder
+tests measure agreement with the reference at specific byte addresses.
+The firmware runs measure reachability under the selected profiles.
 
 ## Build and host coverage
 
@@ -16,11 +22,25 @@ verifies the module identity. It checks all five profiles, formatted instruction
 call and return classification, stack deltas, register accesses, switch metadata,
 and data and code cross-references across a rebase. It additionally loads the GT
 640 PMU and RTX 4090 app01 PMU images with v4 and v6 profiles respectively.
-The v6 choice exercises compatibility with the later encoding family. It is
-not a hardware revision identification.
+The v6 choice exercises compatibility with the later encoding family.
+The hardware revision remains unidentified by this test.
 
 The installation test used a staged user directory containing spaces and
 verified that cleaning the build left the installed file intact.
+
+## Documentation checks
+
+The [ISA tables](specifications/falcon/encoding.md) were checked against
+the CSV inventories from both SDK builds. Expanding the documented families
+by profile and width gave matching masks, values, lengths, mnemonics and
+conditions. Each worked disassembly was also decoded from its listed bytes
+at its stated PC with both standalone probes.
+
+The [PMU entry sequences](getting-started/firmware.md#why-a-long-call-is-insufficient)
+match the extracted IMEM files. The [IDAPython example](architecture.md#inspect-an-instruction-with-idapython)
+was exercised in IDA 9.3 on the GT 640 image and the disposable switch
+fixture. See [reproducing an example](specifications/falcon/sources.md#reproduce-an-example)
+to check an individual instruction.
 
 ## ISA coverage
 
@@ -37,11 +57,10 @@ independent of the dispatch builder.
 | v5 | 532 | 73,792 |
 | v6 | 532 | 73,792 |
 
-The inventory includes 114 distinct mnemonics. Pattern totals include
-operand sizes and optional unit forms. The synthetic comparisons cover
-every first-two-byte combination with a seeded tail, a selector sweep,
-and direct and indirect optional-unit forms. This samples the longer
-instruction space rather than enumerating every possible 48-bit word.
+Pattern totals include operand sizes and optional unit forms. The
+synthetic comparisons cover every first-two-byte combination with a
+seeded tail, a selector sweep, and direct and indirect optional-unit
+forms. Coverage of longer instructions is sampled.
 
 The reference is the supplied unmodified envytools checkout at `f102b823`
 with the Ghidra-Rare `slotdis` driver. The test compares validity, byte
@@ -73,7 +92,7 @@ IMEM file before classifying it.
 
 Two XUSB v2 records for Quadro RTX 4000 and RTX 2080 Super have entry 0xe000
 but an extracted range of 0 through 0xb3bf. The harness excludes these
-from direct traversal. It does not invent an overlay layout.
+from direct traversal because their overlay layout is unknown.
 
 The index labels 32 distinct images modern based on a `7e` call but their
 entry instructions use the legacy `f1 / 7` immediate move. The harness tests

@@ -1,59 +1,13 @@
-# Architecture and analysis model
+[← Documentation home](../README.md) · [Firmware guide](getting-started/firmware.md) · [Falcon ISA](specifications/falcon/README.md)
 
-## Instruction identity
+# Analysis in IDA
 
-The decoder accepts a byte span, a 32-bit logical PC and a profile. Its result
-is either an instruction or one of `truncated`, `reserved` and `unsupported`.
-The IDA adapter returns zero on every decode failure. IDA consequently retains
-the undecoded bytes. The core retains up to six original bytes on success.
+Use this page to interpret a listing, diagnose missing references or consume
+the processor module from an SDK client. The [instruction reference](specifications/falcon/README.md#instruction-index)
+describes the encoded machine operations. This page describes what the IDB
+can establish from the loaded bytes, mappings and existing cross-references.
 
-Each form has a unique IDA instruction number within this build. Different forms
-of one mnemonic can have different operand access modes and control flow.
-For example, the destination of a two-operand addition is read and written.
-A three-operand addition writes its destination. Both display as `add`.
-Use the operation enum for semantics and the form for operand layout.
-Form numbers are internal and may change between builds.
-
-The compile-time builder produces a primary table per revision. Each primary
-entry holds the start of a compact secondary table and the shift and mask of
-the selector. Values outside the encoding mask are ignored as in envydis.
-The command prefixes select two additional dispatch groups. Table construction
-checks for collisions, capacity overflow, invalid profiles, operand gaps and
-out-of-bounds fields. Operand decoding checks feature-specific flag numbers.
-
-Run `make inventory` to inspect the expanded CSV inventory. Run the
-`falcon_inventory` executable directly for a clean CSV stream. The mask and
-value use little-endian bit numbering. With byte zero at bits 0–7, a candidate
-matches when `(word & mask) == value`. Also enforce the listed length, unit,
-revision and flag validation.
-
-## Operand representation
-
-| Inventory term | Meaning |
-| --- | --- |
-| reg0 | Bits 0–3 of compact immediate moves |
-| reg1, reg2 | High and low nibbles of byte one |
-| reg3 | High nibble of byte two |
-| sr1, sr2 | Corresponding special-register selectors |
-| imm, signed_imm | Zero- or sign-extended immediate beginning at byte two |
-| compact | Signed 8/16/24-bit or unsigned 32-bit immediate beginning at byte one |
-| high | Immediate shifted left by 16 for `sethi` |
-| bits | Bitfield start and inclusive end |
-| compare | Immediate in a fused compare-and-branch |
-| absolute, long_address | Absolute code address beginning at byte two or one |
-| relative | Signed displacement from the address of the current instruction |
-| flag | Low five bits of byte two, checked against the selected revision |
-| data_base, data_offset | DMEM base with zero or scaled immediate displacement |
-| data_index, data_alt | DMEM base with scaled reg2 or reg3 index |
-| stack_offset, stack_index | Data addressing relative to SP |
-| io_base, io_offset, io_index | I/O addresses with a four-byte unit |
-| crypto_a, crypto_b | Optional unit register selectors |
-| crypto_immediate, stream | Optional command argument and stream selector |
-
-Sized instructions use `.b8`, `.b16` or `.b32`. The top two bits of the first
-byte specify the width for those forms only. The compact immediate moves use
-the same bits for immediate length. The fifth byte selects the ALU operation
-in the modern five-byte `38` family. Fused branches use four to six bytes.
+## Reading the listing
 
 ```asm
 mov         r1, 0x10
@@ -64,77 +18,214 @@ call        sub_140
 mpopret     r3
 ```
 
-The renderer uses IDA names for near operands and delegates ordinary numbers,
-offsets, stack variables and forced operand text to the kernel. Conditions are
-shown immediately before the destination. The displayed `!pN` means a negated
-predicate. IDA's operand array contains the actual operands, with the branch
-condition stored as instruction metadata.
+- A suffix selects the operand width. The immediate in a memory expression
+  is already in bytes. An index register carries an explicit scale when it
+  exceeds one.
+- `D[…]` denotes DMEM, including the stack. `I[…]` denotes Falcon I/O.
+  An IDA data reference can exist even when the operand prints as an expression.
+- `bra ne, loc_120` has one explicit operand. The condition precedes the
+  target in the text. A fused branch adds two explicit comparison operands.
+- IDA resolves code names and formats ordinary numbers, offsets, forced
+  operands and stack variables. By default `extr` and `ins` ranges use
+  decimal, inclusive endpoints. The examples in the ISA reference use the
+  standalone formatter's hexadecimal spelling.
 
-## Registers and effects
+## Code references
 
-The register file contains r0–r15, sixteen special-register slots, eight
-optional command registers and two virtual IDA segment registers. Unsupported
-special-register names fall back to their numbered slots. Predicates p0–p7
-are bits 0–7 of flags. Carry, overflow, sign and zero occupy bits 8–11.
-The register access callback reports bit ranges including partial-width writes,
-carry inputs, predicate reads, memory address registers and implicit SP effects.
-Software traps on v3+ report accesses to the trap vector, trap status, PC, SP
-and trap-active bit. The v4+ model also accounts for the interrupt enables and
-their saved copies. An interrupt return restores the documented enable bits.
+The adapter reads at most six bytes without crossing the current segment.
+An unsuccessful decode returns zero to IDA. A speculative sanity check
+also rejects a leading `00 00` pair to limit analysis of padding. Explicit
+decoding can still succeed, for example on a v5 `mov r0, 0`.
 
-Stack analysis models four-byte entries and a descending stack. The low two SP
-bits are cleared. `mpush rN` and the multi-pop forms cover r0 through rN,
-inclusive. This convention agrees with the community model and the observed
-compiler idioms. Exact hardware save ordering remains unconfirmed. Stack
-adjustments through unknown registers have an unknown delta. A returning call
-has zero net change at the caller continuation. IDA receives a separate
-four-byte return-address size.
+```text
+origin = get_imagebase()   when insn.cs == 0
+       = to_ea(insn.cs, 0) otherwise
 
-The frame recognizer considers an initial register-save sequence followed by
-an optional immediate allocation. It stops at other instructions. It makes no
-global argument-register or callee-save ABI assumption.
+logical_pc = (insn.ea - origin) mod 2^32
+target_ea  = origin + logical_target
+```
 
-## Code and data references
+The decoder resolves [relative branches](specifications/falcon/control-flow.md#relative-branches)
+in the logical address space. IDA applies the origin once. A rebase changes
+the displayed EA while preserving the displacement and logical target.
 
-The adapter translates logical code offsets into IDA addresses using the
-flat image base or the current code selector. Relative targets are computed
-before translation. A database rebase therefore preserves encoded targets.
-Only loaded, non-tail code destinations outside existing data items receive
-automatic code references. Calls to known non-returning functions suppress
-fallthrough. Returns and unconditional jumps terminate the block.
+| Transfer | Target reference | Continuation |
+| --- | --- | --- |
+| Conditional branch | `fl_JN` | `fl_F` |
+| Unconditional branch | `fl_JN` | None |
+| Call | `fl_CN` | `fl_F` unless the resolved callee is known to be non-returning |
+| Return, interrupt return, combined pop and return, `exit` | None | None |
+| `trap`, `sleep`, ordinary instruction | No automatic vector edge | `fl_F` |
 
-Data and I/O segments are independent. Segment suffixes are hexadecimal
-logical origins. Their linear start addresses are arbitrary. A full reference
-must fit within exactly one matching segment. Ambiguous or unmapped references
-remain expressions. DMEM references use the aligned hardware access unit.
-Only the address of an unaligned store is modeled, without trying to compute
-the resulting data.
+A jump or call target must be loaded, outside existing data and outside
+item tails. Register-indirect transfers require a known value or a recognized
+[switch](#switch-recognition). Flow never continues past the current segment.
+An unresolved unconditional jump still ends the block. The ordinary flow
+edge at `trap` represents the possible continuation after a handler returns.
 
-The processor gathers at most 32 predecessor nodes with at most four incoming
-code edges each. It interprets that bounded graph in reverse worklist order.
-The abstract state holds an optional 32-bit constant per general register.
-Only identical known values survive a join. Back edges, unknown predecessors,
-function entries and exhausted budgets prevent propagation across the boundary.
-Calls invalidate the register state. No process-wide address cache survives edits.
+## Data references
 
-Switch recognition checks a contiguous unsigned upper-bound comparison,
-an above-condition default branch, a scaled dword data load and a jump through
-the loaded register. It verifies the register dependencies, unique fallthrough,
-table mapping, full entry bytes and decodability of every target. The maximum
-table size is 4096 entries. Other indirect transfers remain unresolved unless
-a register value is independently known.
+For a known base and, where applicable, a known index, form the byte address
+in 32-bit arithmetic. Round DMEM addresses down to the access width. Keep
+I/O addresses as computed. Use the [segment names](getting-started/firmware.md#map-dmem-and-io)
+to translate the resulting logical address.
 
-## Evidence boundaries
+```text
+offset = logical_address - segment_logical_origin
+EA     = segment.start_ea + offset
+```
 
-The encoding baseline is envytools `f102b823`. The older ISA tables omit
-some modern forms. The optional Ghidra-Rare test driver and independent
-Faucon lookup tables help check naming and field layout. Several Ghidra
-forks share the same parent and are treated as one line of evidence.
+Require a nonnegative offset and complete coverage through `offset + width`
+in exactly one segment of the right space. A successful lookup gives `dr_R`
+or `dr_W` and can create a typed item at an unknown address. Initialized
+contents are unnecessary for an ordinary reference.
 
-Two v6 selectors, `fa/7` and `fe/5`, have unknown behavior in the reference
-decoder. They remain undecoded. The old ISA guide lists software traps on
-v3+, while the reference disassembler recognizes the trap encoding on v0 too.
-This implementation follows the disassembler for recognition. It does not
-assert that a v0 core implements the trap. Hardware exception handling,
-DMA completion, external command-unit effects and firmware-specific memory
-overlays are outside the static model.
+A forced operand suppresses the automatic data reference. Explicit offset
+settings use IDA's offset handling first. SP-based operands use the frame
+path below. For an unexplained missing reference, inspect those three cases
+before following register definitions.
+
+### Constant propagation
+
+The [predecessor walk](../src/ida/emulation.cpp) uses existing code references.
+It collects up to 32 nodes including the query, with at most four incoming
+edges per node. A node at a function entry contributes no incoming state.
+Only earlier fallthrough and near-jump predecessors are admitted. A back
+edge, another edge kind or an exceeded budget discards the predecessor set
+at that node. The traversal can still recover local definitions after it.
+
+The [transfer functions](../src/analysis/constants.cpp) track one known
+32-bit value or unknown per GPR. They replay the collected instructions
+toward the query. A value survives a join only if all incoming paths agree.
+
+| Effect | Operations |
+| --- | --- |
+| Set or copy | `clear`, `mov`, `movf`, `sethi` |
+| Compute when sources are known | `neg`, `not`, `add`, `sub`, `and`, `or`, `xor`, `shl`, `shr` |
+| Invalidate a destination | Loads and other unevaluated writes, all restored registers in multi-pop forms |
+| Discard all GPR constants | Calls and software traps |
+
+A narrow result requires known preserved bits in the old destination. The
+walk does not read arbitrary memory, simulate predicates or carry values,
+or retain a cache across IDB edits. Reanalysis can discover new references
+as the graph fills in.
+
+## Stack and frames
+
+IDA uses a four-byte return-address size. A call has zero net stack delta at
+its returning continuation. At the callee, the return PC occupies the top
+word of the [descending stack](specifications/falcon/memory.md#stack-operations).
+A known nonzero delta is recorded at the next instruction when IDA traces
+SP in a function. A register-based SP adjustment or assignment has unknown
+delta even if the source appears simple in the listing.
+
+Frame discovery reads up to 16 instructions at function entry. It counts
+consecutive `push` and `mpush` saves and accepts one following negative
+immediate `add sp` as local allocation. For example, `mpush r3` followed by
+`add sp, -0x20` accounts for 16 saved bytes and 32 local bytes. A different
+instruction ends the scan. Verify split prologues and dynamic allocation
+manually. There is no global argument or callee-save register convention.
+
+A fixed `D[sp+disp]` can become a stack variable inside a function when
+automatic stack variables are enabled and the operand has no user override.
+An indexed `D[sp+rN*k]` stays an expression. Inspect the SP change at each
+join before relying on the recovered frame.
+
+## Switch recognition
+
+The [recognizer](../src/ida/switch.cpp) accepts a zero-based, unsigned,
+upper-bound check followed by a load of an absolute code address. This
+example places the table at `D[0x20]`. The base definition may be earlier.
+
+| Profile | PC | Bytes | Disassembly |
+| --- | --- | --- | --- |
+| `v5` | `0x20` | `01 20` | `mov r1, 0x20` |
+| `v5` | `0x22` | `b0 24 01` | `cmpu.b32 r2, 0x1` |
+| `v5` | `0x25` | `f4 0c 0b` | `bra a, 0x30` |
+| `v5` | `0x28` | `bc 12 38` | `ld.b32 r3, D[r1+r2*0x4]` |
+| `v5` | `0x2b` | `f9 34` | `bra r3` |
+
+With `32 00 00 00 34 00 00 00` at `D[0x20]`, cases 0 and 1 target logical
+PCs `0x32` and `0x34`. The branch at `0x25` selects `0x30` for every other
+index. All three destinations must contain decodable instructions.
+
+1. The compare, branch, load and indirect jump are contiguous. Each step
+   after the compare has a unique fallthrough predecessor. Another incoming
+   edge could bypass the bound.
+2. The comparison uses the load index and an immediate last case from 1
+   through 4095. The base register differs from the index. The load writes
+   the jump register.
+3. The base is a known dword-aligned value at the compare. One DMEM segment
+   covers all `last + 1` little-endian dwords. Every table byte is loaded
+   and outside code.
+4. The default and each translated target are loaded, decodable, outside
+   data and outside item tails. IDA receives the index, table, count, code
+   origin and default in `switch_info_t`.
+
+For relative entries, sparse keys or an alternative guard, verify the table
+format before defining a switch manually.
+
+## Inspect an instruction with IDAPython
+
+After automatic analysis completes, pass the linear address of an instruction
+head to this read-only query. It separates branch and call destinations
+from ordinary flow and shows the register numbers reported by the processor.
+
+```python
+import ida_idp
+import ida_ua
+import idautils
+
+
+def inspect_falcon(ea):
+    insn = ida_ua.insn_t()
+
+    if ida_ua.decode_insn(insn, ea) <= 0:
+        raise ValueError(f"No instruction at {ea:#x}")
+
+    print("Targets", [hex(dst) for dst in idautils.CodeRefsFrom(ea, False)])
+    print("With flow", [hex(dst) for dst in idautils.CodeRefsFrom(ea, True)])
+    print("Data", [hex(dst) for dst in idautils.DataRefsFrom(ea)])
+
+    accesses = ida_idp.reg_accesses_t()
+    if ida_idp.ph_get_reg_accesses(accesses, insn, 0) == 1:
+        print("Registers", sorted({item.regnum for item in accesses}))
+```
+
+In the switch example, `inspect_falcon(0x25)` shows one explicit target,
+`0x30`. Including flow adds `0x28`. For the [GT 640 PMU entry](getting-started/firmware.md#why-a-long-call-is-insufficient),
+`inspect_falcon(0xa)` shows a call to `0x9e`.
+
+The [integration test](../tests/ida/smoke.py) also checks that `mpush r3`
+reports register numbers `0, 1, 2, 3, 20`.
+GPRs occupy numbers 0 through 15. Add 16 to a [special-register slot](specifications/falcon/registers.md#special-registers)
+to obtain its IDA register number. `sp` is slot 4.
+
+## SDK representation
+
+The [IDA adapter](../src/ida/analysis.cpp) assigns an `itype` to each
+instruction **form**. This distinguishes a read/write `add` destination from
+a write-only one. Form numbers are build-local. Use the
+[description](../include/falcon/decoder.hpp) to recover the operation and
+access modes. The canonical feature flags describe explicit operands.
+
+| Field | Meaning |
+| --- | --- |
+| `insn_t::size` | Encoded byte count |
+| `auxpref` | Operand width in bytes, zero for unsized forms |
+| `insnpref` | Condition code, `0x0e` for unconditional forms |
+| `o_reg` | GPR, special register or command register. Use the width above for sized operations. |
+| `o_near` | Code operand. Resolve with `to_ea(insn.cs, op.addr)`. |
+| `o_displ` | Base in `reg`, byte displacement in `addr`, transfer width in `dtype` |
+| `o_imm` | Immediate value, flag number or packed bitfield in `value` |
+| `offb` | Byte offset of the encoded operand field where recorded |
+| `specflag1…4` | Operand kind, index register, scale and space, respectively |
+| `specval` | Signed display for ordinary immediates |
+
+Use `ev_get_reg_accesses` for bit ranges and implicit reads and writes,
+including carry, predicates, PC, SP and transfer registers. The
+[effect model](../src/analysis/effects.cpp) reports sized explicit registers
+at the operation width. Address registers are full-width reads. Explicit
+flag selectors narrow the range to one bit. A dynamic selector can require
+a whole-register access. See the [evidence limits](specifications/falcon/sources.md)
+for partial writes and unmodeled hardware state.
